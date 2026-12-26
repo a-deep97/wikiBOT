@@ -117,8 +117,6 @@ default_index = (
 
 with st.sidebar:
     render_auth_section()
-    st.markdown("# 🧠 wikiBOT")
-    st.caption("Your Wikipedia research assistant")
     st.divider()
 
     model_key = st.selectbox(
