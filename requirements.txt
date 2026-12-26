@@ -12,7 +12,6 @@ rank-bm25
 #   LLM APIs
 sentence-transformers
 transformers
-torch
 huggingface-hub
 
 python-dotenv
