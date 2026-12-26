@@ -1,33 +1,28 @@
 # wikiBOT
 
-A Python-based Retrieval-Augmented Generation (RAG) application that lets users ask questions about Wikipedia articles and receive context-aware answers from a selected language model. wikiBOT combines semantic search, keyword-based retrieval, persistent knowledge storage, and a Streamlit interface.
+A Python-based Retrieval-Augmented Generation (RAG) application that lets users ask questions about Wikipedia articles and receive context-aware answers from a selected language model. wikiBOT combines semantic search, keyword retrieval, persistent knowledge storage, and a Streamlit interface.
 
 ## Overview
 
-wikiBOT retrieves relevant information from Wikipedia articles and supplies that context to a language model to generate answers.
-
-Instead of relying solely on the model's internal knowledge, the application retrieves information from the selected article before generating a response.
+wikiBOT retrieves relevant information from a selected Wikipedia article and supplies that context to a language model to generate answers. Instead of relying solely on the model's internal knowledge, it grounds responses in retrieved article content and displays the source passages used.
 
 ### Key Features
 
-- **Wikipedia integration:** Fetch articles, summaries, sections, and links.
+- **Wikipedia integration:** Search for articles with autocomplete and load article summaries, sections, and links.
 - **Text processing:** Clean article content and split it into sentence-aware chunks.
-- **Semantic retrieval:** Generate embeddings using Sentence Transformers and search with FAISS.
-- **Keyword retrieval:** Use BM25 to retrieve relevant passages based on keyword matches.
-- **Hybrid retrieval:** Combine FAISS semantic-search results and BM25 keyword-search results using Reciprocal Rank Fusion (RRF).
-- **Similarity filtering:** Filter FAISS semantic-search results using a configurable similarity threshold before hybrid ranking.
-- **Rank-based fusion:** Combine retriever rankings without directly comparing their raw scores, improving the selection of relevant context chunks.
-- **Persistent storage:** Cache article content, chunks, links, sections, and saved Q&A in SQLite.
-- **Knowledge management:** Reuse cached article data and expand knowledge through Wikipedia links.
-- **Multiple language models:** Select from supported causal and sequence-to-sequence models.
-- **GPU support:** Support CUDA-enabled model execution when compatible hardware and dependencies are available.
-- **Shared backend:** Centralize model resources, storage, retrieval, and RAG orchestration.
-- **Streamlit interface:** Search for Wikipedia articles using autocomplete, automatically load selected articles, read article sections, and interact with the chatbot.
-- **Source-backed answers:** Every chat answer includes a collapsible "Sources" panel showing the article sections and text snippets that were used as context.
-- **Chat conveniences:** Clickable starter questions, a status bar showing the article, model and device, and Clear and Export (Markdown) controls.
-- **Article reader:** Browse the loaded article with summary stats (sections, words, search chunks), a link to the original Wikipedia page, a section filter, an "Expand all" toggle, and an "Ask about this section" button that jumps to the chat with a ready-made question.
-- **Saved Q&A:** Save question-and-answer pairs from the chat with one click. Records are stored in SQLite per article and loaded again whenever that article is opened.
-- **QnA interface:** Provide a dedicated UI section for saved question-and-answer pairs; persistent QnA storage is planned.
+- **Hybrid retrieval:** Combine FAISS semantic search and BM25 keyword search using Reciprocal Rank Fusion (RRF).
+- **Similarity filtering:** Apply a configurable similarity threshold to FAISS results before rank fusion.
+- **Persistent knowledge storage:** Cache article metadata, chunks, links, and structured sections in SQLite.
+- **Knowledge management:** Reuse cached article data and expand the knowledge base through related Wikipedia links.
+- **Multiple language models:** Select from the supported Hugging Face causal and sequence-to-sequence model configurations.
+- **GPU support:** Use CUDA-enabled model execution when a compatible PyTorch/CUDA installation and hardware are available.
+- **Shared backend:** Reuse model resources and coordinate article loading, retrieval, storage, and RAG orchestration.
+- **Source-backed answers:** Inspect the article sections and text snippets retrieved for each answer.
+- **Chat tools:** Use suggested starter questions, clear a conversation, and export a transcript as Markdown.
+- **Article reader:** Browse sections, filter content, expand sections, and send a section-specific question to the chat.
+- **Optional authentication:** Search, read articles, and chat without signing in. Authenticated users can access persistent conversation history.
+- **Conversation history:** Store authenticated users' chats and messages in Supabase, including retrieved source data.
+- **Saved Q&A:** Save question-and-answer pairs and retrieve or delete saved records using the storage manager selected for the current authentication state.
 
 ## Architecture
 
@@ -35,10 +30,10 @@ Instead of relying solely on the model's internal knowledge, the application ret
                          Wikipedia
                              |
                              v
-                   Article Retrieval
+                    Article Retrieval
                              |
                              v
-                  Text Cleaning and Parsing
+                   Text Cleaning and Parsing
                              |
                              v
                     Sentence-aware Chunking
@@ -46,35 +41,60 @@ Instead of relying solely on the model's internal knowledge, the application ret
                              v
                        SQLite Storage
                   Articles / Chunks / Links
-                         /         \
-                        v           v
-                  Embeddings    BM25 Index
-                        |           |
-                        v           |
-                      FAISS         |
-                        \           /
-                         \         /
-                          v       v
-                       Hybrid Retrieval
+                             |
+                   +---------+---------+
+                   |                   |
+                   v                   v
+              Embeddings           BM25 Index
+                   |                   |
+                   v                   |
+                 FAISS                 |
+                   \                   /
+                    \                 /
+                     v               v
+                      Hybrid Retrieval
                              |
                              v
-                    Candidate Selection
+                      Candidate Ranking
                              |
                              v
-                      RAG Pipeline
+                        RAG Pipeline
                              |
-                  Retrieved Context + Query
-                             |
-                             v
-                      Language Model
+                   Retrieved Context + Query
                              |
                              v
-                       Final Answer
+                       Language Model
+                             |
+                             v
+                        Final Answer
+
+       Authenticated conversation and Q&A persistence
+                       Supabase
 ```
 
-The application uses a shared `WikiBotBackend` to coordinate article loading, storage, retrieval, and question answering.
+The shared `WikiBotBackend` coordinates article loading, storage, retrieval, and question answering. For each question, FAISS and BM25 retrieve candidate chunks. FAISS results are filtered using the configured similarity threshold, then both result rankings are combined using Reciprocal Rank Fusion (RRF). The highest-ranked unique chunks are passed to the selected language model as context.
 
-For each question, the RAG pipeline retrieves candidates using FAISS semantic search and BM25 keyword search. FAISS results are filtered using the configured similarity threshold, and the remaining results are combined with BM25 results using Reciprocal Rank Fusion (RRF). The highest-ranked unique chunks are selected as context for the language model, which generates the final answer.
+## Data Storage and Authentication
+
+wikiBOT uses SQLite and Supabase for different responsibilities.
+
+| Storage | Responsibility |
+|---|---|
+| SQLite | Cached Wikipedia articles, chunks, links, and structured article sections; local Q&A storage |
+| Supabase PostgreSQL | Authenticated users' conversations, messages, and Q&A records |
+| Supabase Auth | User authentication and session management |
+
+### Anonymous usage
+
+Authentication is optional. Users can search for Wikipedia articles, read article sections, and chat without signing in. Anonymous conversations are kept in Streamlit session state and are not written to the persistent conversation-history tables in Supabase.
+
+### Authenticated usage
+
+Authenticated users can save conversations and messages to Supabase, restore conversations from the History page, and store Q&A records in their user-specific Supabase records. The application uses the authenticated user's ID when accessing these records.
+
+Signing in or out clears the in-memory conversation state so that one authentication state does not inherit another session's active conversation.
+
+> **Current implementation note:** The Q&A helper routes anonymous saves to SQLite and authenticated saves to Supabase. The Q&A page currently requires login to display saved records. This means an anonymous user may be able to save a local Q&A record from the chat but cannot browse it through the Q&A page until the UI behavior is made consistent. See Planned Improvements.
 
 ## Project Structure
 
@@ -82,14 +102,13 @@ For each question, the RAG pipeline retrieves candidates using FAISS semantic se
 wikiBOT/
 ├── src/
 │   ├── cli.py
-│   ├── config.py
 │   ├── pipeline.py
-│   │
 │   ├── backend/
 │   │   ├── wiki_backend.py
 │   │   ├── article_context.py
-│   │   └── qna_manager.py
-│   │
+│   │   ├── qna_manager.py
+│   │   ├── supabase_qna_manager.py
+│   │   └── chat_manager.py
 │   ├── app_web/
 │   │   ├── wikibot.py
 │   │   ├── helpers.py
@@ -100,75 +119,60 @@ wikiBOT/
 │   │       ├── search_panel.py
 │   │       ├── article_reader.py
 │   │       ├── chat_interface.py
+│   │       ├── history_panel.py
 │   │       └── qna_panel.py
-│   │
 │   ├── data/
 │   │   ├── wikipedia.py
 │   │   └── processor.py
-│   │
 │   ├── embeddings/
 │   │   └── embedder.py
-│   │
 │   ├── vector/
 │   │   ├── faiss_store.py
 │   │   └── bm25_store.py
-│   │
 │   ├── models/
 │   │   ├── data.py
 │   │   ├── model.py
 │   │   └── shared_resources.py
-│   │
 │   ├── database/
 │   │   ├── sqlite_store.py
-│   │   ├── qna_store.py
-│   │   ├── postgres_client.py
-│   │   ├── chat_manager.py
-│   │   └── message_manager.py
-│   │
+│   │   └── postgres_client.py
 │   ├── services/
-│   │   ├── __init__.py
 │   │   └── auth_service.py
-│   │
 │   └── knowledge/
 │       └── manager.py
-│
 ├── tests/
-│   └── test_database.py
-│
 ├── data/
-│   └── wikibot.db                # Created at runtime
-│
-├── .env                          # Local Supabase credentials
+│   └── wikibot.db                 # Created at runtime
+├── .env                           # Local Supabase credentials; do not commit
 ├── .gitignore
 ├── requirements.txt
 └── README.md
+```
 
-### Module Responsibilities
+### Main Module Responsibilities
 
 | Module | Responsibility |
 |---|---|
-| `src/cli.py` | Command-line interaction with wikiBOT |
-| `src/pipeline.py` | RAG pipeline orchestration; combines FAISS and BM25 rankings using RRF, retrieves context, and provides `ask()` and `ask_with_sources()` methods |
-| `src/backend/wiki_backend.py` | Shared backend: resource lifecycle, article loading, autocomplete, question answering, and access to saved Q&A through `backend.qna` |
-| `src/backend/qna_manager.py` | Saves, retrieves, and deletes Q&A records in SQLite using the shared database connection. Prevents duplicate records and supports deletion by unique record ID. |
-
-| `src/backend/article_context.py` | Retrieval stores and pipeline for one loaded article, including its chunk count |
-| `src/app_web/wikibot.py` | Streamlit entry point, model selection, and article loading |
-| `src/app_web/components/` | Streamlit UI sections: sidebar, search, article reader, chat, and Q&A |
-| `src/app_web/helpers.py` | Reusable UI helpers: section rendering with filter and expand options, word counts, the section-to-chat jump, chat source cleanup, status chips, and Q&A UI wrappers |
-| `src/app_web/styles.py` | Shared CSS and page header |
-| `src/app_web/search_history.py` | Recent article search history |
-| `src/data/wikipedia.py` | Fetch Wikipedia articles, summaries, sections, and links |
-| `src/data/processor.py` | Clean, process, and chunk article content |
-| `src/embeddings/embedder.py` | Generate text embeddings |
-| `src/vector/faiss_store.py` | Semantic vector search using FAISS |
-| `src/vector/bm25_store.py` | Keyword-based retrieval using BM25 |
-| `src/models/data.py` | Model configuration and available model definitions |
-| `src/models/model.py` | Language model loading and inference |
-| `src/models/shared_resources.py` | Cached embedder and language model shared across the app |
-| `src/database/sqlite_store.py` | Persistent SQLite storage and retrieval for articles, chunks, links, and sections |
-| `src/database/qna_store.py` | Saved question-and-answer records, stored in the same SQLite database through a shared connection |
-| `src/knowledge/manager.py` | Coordinate article loading, caching, and knowledge preparation |
+| `src/pipeline.py` | RAG pipeline orchestration; combines FAISS and BM25 rankings using RRF and provides `ask()` and `ask_with_sources()` |
+| `src/backend/wiki_backend.py` | Shared backend for article loading, autocomplete, model resources, and question answering |
+| `src/backend/article_context.py` | Article-specific retrieval stores and question-answering context |
+| `src/backend/qna_manager.py` | Local SQLite Q&A persistence |
+| `src/backend/supabase_qna_manager.py` | User-specific Q&A persistence in Supabase |
+| `src/backend/chat_manager.py` | Authenticated conversation and message persistence in Supabase |
+| `src/app_web/wikibot.py` | Streamlit entry point, model selection, navigation, and article loading |
+| `src/app_web/components/` | Streamlit UI components for search, article reading, chat, Q&A, history, and authentication |
+| `src/app_web/helpers.py` | Shared UI helpers and authentication-aware Q&A manager selection |
+| `src/app_web/styles.py` | Shared CSS and page-header rendering |
+| `src/data/wikipedia.py` | Wikipedia article retrieval and search |
+| `src/data/processor.py` | Article text cleaning and chunking |
+| `src/embeddings/embedder.py` | Text embedding generation |
+| `src/vector/faiss_store.py` | Semantic retrieval using FAISS |
+| `src/vector/bm25_store.py` | Keyword retrieval using BM25 |
+| `src/models/` | Model configuration, loading, inference, and shared cached resources |
+| `src/database/sqlite_store.py` | Persistent local storage for Wikipedia knowledge |
+| `src/database/postgres_client.py` | Supabase client creation |
+| `src/services/auth_service.py` | Supabase sign-in and sign-out operations |
+| `src/knowledge/manager.py` | Article ingestion, caching, and knowledge preparation |
 
 ## Technology Stack
 
@@ -178,54 +182,109 @@ wikiBOT/
 - **Embeddings:** Sentence Transformers
 - **Vector search:** FAISS
 - **Keyword search:** BM25
-- **Database (Knowledge Storage):** SQLite
-- **Database (User Chats):** Supabase PostgreSQL
+- **Knowledge database:** SQLite
+- **User data database:** Supabase PostgreSQL
 - **Authentication:** Supabase Auth
-- **Database Security:** PostgreSQL Row Level Security (RLS)
-- **Language models:** Supported Hugging Face causal and sequence-to-sequence models
-- **Hardware acceleration:** PyTorch and CUDA, when available
+- **Database security:** PostgreSQL Row Level Security (RLS)
+- **Language models:** Hugging Face Transformers
+- **Hardware acceleration:** PyTorch and CUDA
 
 ## Installation
 
-Clone or download the repository and navigate to the project root.
+### 1. Clone the repository
 
-Create and activate a virtual environment:
+```bash
+git clone https://github.com/a-deep97/wikiBOT.git
+cd wikiBOT
+```
+
+### 2. Create and activate a virtual environment
+
+**Windows PowerShell:**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks script activation in the current terminal:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+**Linux or macOS:**
 
 ```bash
 python -m venv .venv
-```
-
-On Windows:
-
-```powershell
-.venv\Scripts\activate
-```
-
-On Linux or macOS:
-
-```bash
 source .venv/bin/activate
 ```
 
-Install the project's dependencies:
+### 3. Install Python dependencies
+
+Run this from the repository root with the virtual environment activated:
 
 ```bash
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-The exact dependency versions should be maintained in the project's requirements file. GPU users should ensure their PyTorch and CUDA configuration is compatible with their hardware.
+### 4. Install the appropriate PyTorch build
+
+PyTorch must be installed with a build compatible with the machine's hardware and CUDA environment. For a CUDA 12.6 PyTorch build on a compatible Windows/Linux system:
+
+```bash
+python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu126
+```
+
+For CPU-only execution, install the CPU build instead:
+
+```bash
+python -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+```
+
+Check whether PyTorch can detect CUDA:
+
+```bash
+python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('CUDA version:', torch.version.cuda); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'Not detected')"
+```
+
+The CUDA command is optional. Use a PyTorch build appropriate for the installed driver and supported CUDA runtime. Model memory requirements also depend on the selected model and available GPU memory.
+
+### 5. Configure Supabase (optional)
+
+Supabase is required for login, persistent conversation history, and authenticated Q&A. Core article search, reading, and chat can be used without signing in.
+
+Create a `.env` file in the project root:
+
+```env
+SUPABASE_URL=your_supabase_project_url
+SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
+```
+
+Use the project URL and publishable key from your Supabase project settings. Do not commit `.env` or secret credentials to Git.
+
+The application uses an invite-based access flow. Create/invite users through Supabase Auth according to the project's access configuration.
+
+The Supabase database must contain the application tables and ownership policies described in the Supabase section below. Database setup SQL/migrations are not currently documented as repository scripts, so configure the schema in your Supabase project before testing authenticated persistence.
 
 ## Running wikiBOT
 
 ### Streamlit application
 
-From the project root, run:
+Run from the repository root with the virtual environment activated:
 
 ```bash
-streamlit run src/app_web/wikibot.py
+python -m streamlit run src/app_web/wikibot.py
 ```
 
-The application provides a Wikipedia article search interface, an article reader, a chatbot, and a QnA section.
+The application provides:
+
+- **Article Reader:** Browse the selected Wikipedia article.
+- **Chat:** Ask questions about the loaded article and inspect retrieved sources.
+- **QnA:** Review saved question-and-answer records.
+- **History:** Restore or delete authenticated conversations.
 
 ### CLI
 
@@ -235,262 +294,231 @@ The command-line entry point is:
 python -m src.cli
 ```
 
-Use the CLI options supported by the current implementation to select a model and interact with the application.
+Use the options supported by the current CLI implementation to select a model and interact with wikiBOT.
 
 ## Application Workflow
 
-### 1. Select a Wikipedia article
+### 1. Search and load a Wikipedia article
 
-Use the search box in the Streamlit sidebar to search for an article. Suggestions are retrieved through Wikipedia search and cached temporarily in memory to reduce repeated requests.
-
-Selecting an article automatically triggers knowledge loading.
+Use the sidebar autocomplete search to find an article. Selecting a suggestion loads the article into the backend. Recent searches are maintained by the Streamlit application.
 
 ### 2. Load or reuse article knowledge
 
-The knowledge manager checks SQLite for cached article data. If the article is already cached, its chunks can be reused instead of downloading and processing the article again.
-
-Article sections are stored separately so that the original article can be displayed in the interface while chunks remain available for retrieval.
-
+The knowledge manager checks SQLite for cached article data. If the article is already available, its chunks can be reused instead of downloading and processing it again. Article sections are stored separately from retrieval chunks so that the reader can display the article structure.
 
 ### 3. Retrieve relevant context
 
-When a question is submitted, wikiBOT retrieves relevant text chunks using hybrid retrieval, combining semantic search and keyword search.
+For each question:
 
-- **FAISS semantic retrieval:** Uses text embeddings to find chunks that are semantically similar to the question.
-- **BM25 keyword retrieval:** Finds chunks with relevant keyword matches, helping with exact terms and names.
-- **Similarity filtering:** Applies the configured similarity threshold to FAISS results.
-- **Reciprocal Rank Fusion (RRF):** Combines the ranked FAISS and BM25 results into a unified ranking.
-- **Context selection:** Selects the top-ranked chunks to provide relevant context to the language model.
+1. FAISS performs semantic retrieval using text embeddings.
+2. BM25 retrieves passages using keyword relevance.
+3. The configured similarity threshold filters FAISS results.
+4. Reciprocal Rank Fusion combines the result rankings.
+5. The highest-ranked unique chunks are selected as context.
 
-This approach combines semantic relevance with keyword matching to improve retrieval coverage.
-
+The raw FAISS and BM25 scores are not directly compared.
 
 ### 4. Generate an answer
 
-The RAG pipeline combines the user's question with the retrieved context and sends the resulting prompt to the selected language model.
-
-The model generates an answer based on the available context. The chat calls `ask_with_sources()`, so each answer comes back together with the chunks that were used to build its prompt.
+The RAG pipeline sends the question and selected context to the configured language model. The chat uses `ask_with_sources()` so the answer is accompanied by the retrieved chunks used to construct its context.
 
 ### Chat features
 
-- **Sources:** Each answer has a collapsible "Sources" panel listing the article section and a short snippet for every retrieved chunk. The "Article:" and "Section:" header lines added during chunking are stripped for display.
-- **Starter questions:** When a conversation is empty, the chat suggests a summary question plus questions based on the article's longest sections. Clicking one submits it.
-- **Status bar:** Small chips show the loaded article, the selected model, and whether it runs on GPU or CPU.
-- **Clear and Export:** Clear starts a fresh conversation; Export downloads the conversation as Markdown, including the source sections for each answer.
-- **Add to Q&A:** Each answer has an "Add to Q&A" button that saves the question and answer for the current article. The button switches to a "Saved" state, and saving the same pair again reports that it is already saved instead of creating a duplicate.
+- **Sources:** Each answer can display the retrieved article sections and text snippets in a collapsible panel.
+- **Starter questions:** Suggested questions include an article summary and questions based on substantial article sections.
+- **Status bar:** Displays the loaded article, selected model, and detected execution device.
+- **Clear:** Starts a fresh in-memory conversation.
+- **Export:** Downloads the current conversation as a Markdown transcript.
+- **Add to Q&A:** Saves a question-and-answer pair using the storage manager selected by the current authentication state.
 
 ### 5. Read the source article
 
-The **Article Reader** page shows the loaded article's sections in collapsible panels. Article sections are stored separately from retrieval chunks to support both reading and question answering.
+The Article Reader displays structured article sections in collapsible panels.
 
-- **Overview:** Metrics show the number of sections, the approximate word count, and how many chunks the article was split into for retrieval. An "Open on Wikipedia" button links to the original article.
-- **Filter:** Type in the filter box to show only sections whose title or text contains the search term. The filter is remembered per article.
-- **Expand all:** A toggle opens or collapses every section at once. The Introduction opens by default when no filter is active.
-- **Ask about this section:** Each section has a button that switches to the chat and submits a question about it, for example "What does the article say about Philosophy (Design)?". The Introduction maps to a summary question.
+- **Overview:** Displays section count, approximate word count, and retrieval chunk count.
+- **Open on Wikipedia:** Opens the original article.
+- **Filter:** Filters sections by title or text.
+- **Expand all:** Expands or collapses article sections.
+- **Ask about this section:** Sends a question about the selected section to the Chat page.
 
+### 6. Review saved Q&A
 
-### 6. Save, review, and delete Q&A records
+The Q&A page displays saved question-and-answer records for the selected article and provides deletion with confirmation. Authenticated users' records are retrieved from Supabase; the local Q&A manager stores records in SQLite.
 
-Use **Add to Q&A** under a chat answer to save the question and answer for the current article. The UI helper `add_qna` passes the record to `QnAManager`, accessible through `backend.qna`, which stores it in the `qna` table of the SQLite database.
+As noted above, the current UI requires authentication to open the Q&A page even though the helper can route anonymous saves to SQLite. This behavior should be made consistent before relying on anonymous Q&A persistence.
 
-The **Q&A** page lists saved records for the current article, newest first. Records persist across application restarts because they are stored in SQLite.
+### 7. Restore conversation history
 
-**Available actions:**
+The History page is available to authenticated users. It lists their saved conversations and allows them to restore or delete a conversation. Restoring a conversation also reloads its associated Wikipedia article and saved messages, including stored source data.
 
-- **Save:** Save a question and its answer for the current article.
-- **Duplicate prevention:** Saving an identical question and answer for the same article does not create another record.
-- **Review:** Expand a saved record to view its answer.
-- **Delete:** Select a record's Delete button to request deletion.
-- **Deletion confirmation:** Confirm the action to permanently delete the selected record, or cancel to keep it.
-- **Automatic refresh:** After deletion, the Q&A list refreshes to reflect the database changes.
-
-Each record has a unique database ID. Deletion uses this ID to target the selected record without deleting other saved Q&A records.
-
+Anonymous chat messages are not persisted to Supabase and are not available in the History page.
 
 ## Retrieval Configuration
 
-The shared backend uses the following retrieval parameters:
+The shared backend currently uses these defaults:
 
 | Parameter | Default | Purpose |
 |---|---:|---|
 | `top_k` | `3` | Number of final chunks selected for the RAG context |
-| `candidate_k` | `10` | Number of candidate results requested from each retriever before final selection |
+| `candidate_k` | `10` | Number of candidate results requested from each retriever |
 | `similarity_threshold` | `0.35` | Minimum configured FAISS semantic similarity score |
 
-These settings are configurable when constructing `WikiBotBackend`.
+These values can be configured when constructing `WikiBotBackend`.
 
-The similarity threshold applies only to FAISS semantic-search results. BM25 uses keyword-based relevance scoring, and its raw scores are not directly compared with FAISS scores.
-
-RRF combines the retrievers using their result rankings. The current implementation uses a rank constant of `60` to calculate reciprocal-rank contributions.
+The similarity threshold applies only to FAISS semantic-search results. BM25 uses keyword-based relevance scoring. RRF combines the retrievers using their rankings; the current rank constant is `60`.
 
 ## SQLite Storage
 
-The database is located at:
+The local database is created at:
 
 ```text
 data/wikibot.db
 ```
 
-The current storage layer manages:
+SQLite stores:
 
-- **Articles:** Cached Wikipedia article metadata and summaries.
-- **Chunks:** Processed text chunks used by the RAG pipeline.
+- **Articles:** Cached Wikipedia article metadata.
+- **Chunks:** Processed passages used by the RAG pipeline.
 - **Links:** Wikipedia links used for knowledge expansion.
-- **Article sections:** Ordered article sections used by the Streamlit reader.
-- **Q&A:** Question-and-answer pairs saved from the chat, with the article title and the time they were saved. This table is managed by `QnAManager` in `src/backend/qna_manager.py`, which shares the main store's SQLite connection and creates the table automatically if it is missing.
+- **Article sections:** Ordered sections used by the Article Reader.
+- **Q&A:** Local question-and-answer records managed by `QnAManager`.
 
-SQLite allows previously processed articles to be reused across application sessions. Existing cached articles can also be supplemented with section data when that data is missing.
-
+The database and its tables are created by the application when needed. Cached article data can be reused across application sessions.
 
 ## Supabase Database and Authentication
 
-wikiBOT uses Supabase PostgreSQL alongside its existing SQLite database. Each database serves a separate purpose.
+Supabase PostgreSQL stores authenticated user data, while Supabase Auth manages sign-in and sessions.
 
-### Database Responsibilities
+### Application tables
 
-| Database | Responsibility |
-|---|---|
-| SQLite | Wikipedia articles, chunks, links, sections, and saved Q&A |
-| Supabase PostgreSQL | User conversations and chat messages |
-| Supabase Auth | User registration, authentication, and session management |
+The current application uses three Supabase tables.
 
-### PostgreSQL Schema
-
-The Supabase database currently contains two application tables:
-
-**1. chats**
+**1. `chats`**
 
 Stores conversation metadata.
 
 | Column | Description |
 |---|---|
-| id | Unique conversation UUID |
-| user_id | Supabase authenticated user's UUID |
-| title | Conversation title |
-| article_title | Wikipedia article associated with the conversation |
-| model_key | Language model used for the conversation |
-| created_at | Conversation creation timestamp |
-| updated_at | Last conversation activity timestamp |
+| `id` | Unique conversation UUID |
+| `user_id` | Supabase authenticated user's UUID |
+| `title` | Conversation title |
+| `article_title` | Wikipedia article associated with the conversation |
+| `model_key` | Language model used for the conversation |
+| `created_at` | Conversation creation timestamp |
+| `updated_at` | Last conversation activity timestamp |
 
-**2. messages**
+**2. `messages`**
 
-Stores individual messages belonging to a conversation.
+Stores messages belonging to a conversation.
 
 | Column | Description |
 |---|---|
-| id | Unique message UUID |
-| chat_id | Reference to the parent conversation |
-| role | Message role: user or assistant |
-| content | Message content |
-| created_at | Message creation timestamp |
+| `id` | Unique message UUID |
+| `chat_id` | Reference to the parent conversation |
+| `role` | Message role: `user` or `assistant` |
+| `content` | Message content |
+| `sources` | JSON data containing retrieved source sections and text |
+| `created_at` | Message creation timestamp |
 
-Each conversation belongs to a user, and each message belongs to a conversation. Deleting a conversation also deletes its associated messages.
+**3. `qna`**
 
-Indexes support efficient retrieval of a user's recent conversations and chronological messages.
+Stores saved question-and-answer pairs for authenticated users.
 
-A database trigger automatically updates the conversation's `updated_at` timestamp when a new message is inserted.
+| Column | Description |
+|---|---|
+| `id` | Unique Q&A record ID |
+| `user_id` | Supabase authenticated user's UUID |
+| `article_title` | Wikipedia article associated with the record |
+| `question` | Saved question |
+| `answer` | Generated answer |
+| `created_at` | Record creation timestamp |
+
+### Conversation persistence
+
+- A conversation is created when an authenticated user sends the first message.
+- User and assistant messages are saved to the `messages` table.
+- Assistant messages include the retrieved sources.
+- Conversation history is loaded for the authenticated user and ordered by recent activity.
+- Deleting a conversation also deletes its related messages through the configured database relationship/cascade.
+
+Anonymous conversations remain in session state and are not persisted as Supabase chat history.
 
 ### Authentication
 
-wikiBOT uses Supabase Auth for user authentication.
-
-The application follows an invite-only access model. Public registration is intended to remain disabled, and users are added through Supabase invitations.
-
-The authentication workflow is:
+The application uses Supabase Auth with an invite-based access model.
 
 1. An administrator invites a user through Supabase.
 2. The user completes the invitation and account setup.
-3. The user logs in through the wikiBOT Streamlit interface.
-4. Supabase authenticates the credentials and establishes a session.
-5. The authenticated session is used for database operations.
-6. Users can access only their own conversations and messages.
+3. The user signs in through the wikiBOT interface.
+4. The authenticated Supabase client is retained in the Streamlit session.
+5. Authenticated database operations use the user's identity.
+6. Signing out clears authentication state and the active in-memory conversation.
 
-### Row Level Security (RLS)
+### Row Level Security
 
-Row Level Security is enabled on both `chats` and `messages`.
+Enable PostgreSQL Row Level Security (RLS) on `chats`, `messages`, and `qna`. Configure policies so authenticated users can access only their own records. In particular, policies for `messages` must ensure that a message belongs to a conversation owned by the authenticated user.
 
-Policies use the authenticated user's UUID (`auth.uid()`) to enforce ownership.
+The application also applies user filters and ownership checks in its persistence managers. These application checks should complement, not replace, database-level RLS policies.
 
-- Users can view, create, update, and delete only their own conversations.
-- Users can view and insert messages only within conversations they own.
-- Users can delete messages only within conversations they own.
+## Testing
 
-These policies ensure that database access is restricted at the PostgreSQL level rather than relying exclusively on application-side checks.
+Run the test suite from the repository root with the project's virtual environment activated:
 
-### Environment Configuration
+```bash
+python -m pytest tests -v
+```
 
-Supabase connection details are maintained in the project's `.env` file:
+Run a specific test module when debugging:
 
-```env
-SUPABASE_URL=your_supabase_project_url
-SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
+```bash
+python -m pytest tests/path/to/test_module.py -v
+```
 
+Tests that exercise Supabase behavior should use mocks or a dedicated test configuration rather than depending on a live Supabase project.
 
 ## Current Development Status
 
-The core RAG workflow is implemented, including Wikipedia data ingestion, text chunking, embeddings, FAISS search, BM25 retrieval, SQLite caching, language model integration, and a shared backend.
+The core RAG workflow is implemented, including Wikipedia ingestion, sentence-aware chunking, embeddings, FAISS semantic retrieval, BM25 keyword retrieval, RRF ranking, SQLite knowledge caching, and language model integration.
 
-The Streamlit interface supports article autocomplete, automatic article loading, an article reader with filtering and per-section questions, chatbot interaction with source citations and starter questions, and a separate QnA navigation section.
+The Streamlit application includes article autocomplete and loading, the Article Reader, source-backed chat, suggested questions, Markdown export, saved Q&A controls, and authenticated conversation history.
 
-Saved Q&A is implemented end to end: answers can be saved from the chat, are stored in SQLite, and are listed on the Q&A page.
-
-Saved Q&A management supports saving, listing, duplicate prevention, and deletion. Users can delete individual saved records from the Q&A page after confirmation. Deletions are committed to SQLite and remain effective after restarting the application.
+Supabase authentication and persistence are integrated for authenticated conversations, messages, and Q&A. Anonymous article search, reading, and chat remain available without an account.
 
 ## Development History
 
-1. **Initial RAG Prototype:** Built the initial Wikipedia-based RAG workflow with a command-line interface, allowing questions to be answered using retrieved article content.
-
-2. **Wikipedia Data Processing:** Added Wikipedia article retrieval and processing to prepare article content for downstream retrieval and generation.
-
-3. **Text Cleaning and Chunking:** Introduced text cleaning and chunking to divide article content into manageable passages suitable for embedding and language model context.
-
-4. **Embedding Layer:** Integrated Sentence Transformers using `all-MiniLM-L6-v2` to convert text chunks into vector embeddings.
-
-5. **FAISS Vector Search:** Added FAISS-based semantic retrieval using normalized embeddings and inner-product similarity to identify relevant chunks.
-
-6. **RAG Pipeline:** Introduced a pipeline to combine a user's question, retrieved context, and a language model to generate context-aware answers.
-
-7. **SQLite Knowledge Store:** Added persistent storage for articles, chunks, and Wikipedia links to avoid repeatedly fetching and processing the same content.
-
-8. **Knowledge Manager:** Introduced a knowledge management layer to coordinate article ingestion, caching, and preparation of content for retrieval.
-
-9. **Wikipedia Link Expansion:** Added controlled expansion of knowledge through Wikipedia links, allowing the knowledge base to include related articles.
-
-10. **Multiple LLM Support:** Added selectable language model configurations, including supported causal and sequence-to-sequence models.
-
-11. **CUDA and GPU Support:** Added support for GPU-accelerated model execution when compatible CUDA hardware and dependencies are available.
-
-12. **Streamlit Development Interface:** Introduced a Streamlit interface for selecting models, loading Wikipedia knowledge, and testing RAG question answering interactively.
-
-13. **Sentence-aware Chunking:** Improved chunking to respect sentence boundaries and produce more coherent passages for retrieval and context construction.
-
-14. **FAISS Similarity Scoring and Threshold:** Added semantic similarity scores and a configurable threshold to help filter low-relevance retrieval results.
-
-15. **Hybrid Retrieval and RRF Ranking:** Added BM25 keyword search alongside FAISS semantic retrieval, then combined the ranked results using Reciprocal Rank Fusion (RRF). FAISS results are filtered using a configurable similarity threshold, and RRF combines the rankings to select relevant context chunks without directly comparing raw scores.
-
-16. **Shared Backend Architecture:** Refactored wikiBOT to introduce a shared `WikiBotBackend` responsible for managing the core RAG components and their lifecycle. The backend now owns SQLite knowledge storage, Wikipedia knowledge management, embedding and LLM resources, FAISS and BM25 retrieval stores, and RAG pipeline construction, while the CLI and Streamlit layers focus on user interaction. This also enables expensive resources such as the embedding model and LLM to remain loaded and be reused across multiple article loads instead of being recreated by the interface layer.
-
-17. **Wikipedia Article Autocomplete and Auto-Loading:** Added Wikipedia article autocomplete to the Streamlit search interface, allowing users to search and select article titles directly from suggestions while typing. Selecting an article now automatically loads its Wikipedia content into the RAG backend without requiring a separate load action. Suggestions are retrieved through the backend using Wikipedia's search API with short-lived caching to reduce repeated requests, keeping the search and loading logic reusable across different interfaces.
-
-18. **Wikipedia Article Reader:** Added structured Wikipedia article rendering to the Streamlit sidebar. Article sections are stored separately in SQLite and displayed as collapsible sections for easier reading, while the existing chunked representation continues to be used independently for RAG retrieval. The article cache was also extended to populate section data for previously cached articles when needed.
-
-19. **Chatbot and QnA Navigation:** Added a main navigation bar to switch between the chatbot and a dedicated QnA section. Added a plus-button interface beside generated responses and introduced UI helper functions for submitting QnA records containing the article title, question, and answer, as well as fetching records for display. The backend persistence and retrieval implementations remain future work.
-
-20. **Chat Interface Improvements:** Reworked the chat page. Answers now come with the chunks used to produce them, shown in a collapsible "Sources" panel, which required adding `ask_with_sources()` to the pipeline, article context and backend (`ask()` is unchanged, so the CLI is unaffected). Added clickable starter questions, status chips for article, model and device, and Clear and Export controls. Fixed the "Add to Q&A" button, which never fired because clicking it reran the script with no new question and the function returned before the button was rendered; the button now lives in the message history and uses a callback.
-
-21. **Article Reader Improvements:** Reworked the Article Reader page. Added summary stats (sections, words, retrieval chunks), an "Open on Wikipedia" link, a section filter, an "Expand all" toggle, and an "Ask about this section" button on each section. The button uses a callback that sets the chat's pending question and switches the navigation to the chat page, so the question is answered immediately. Added `chunk_count` to `ArticleContext` and a `current_chunk_count` property on `WikiBotBackend` to support the stats.
-
-22. **Persistent Saved Q&A:** Implemented end-to-end saving and retrieval of question-and-answer records. `QnAManager` manages Q&A records in SQLite using the shared database connection. Answers can be saved from the chat, duplicate records are handled, and saved Q&A records can be reviewed for the selected article across application sessions.
-
-23. **Q&A Deletion:** Extended saved Q&A management to support deleting individual question-and-answer records from the Streamlit interface. Users must confirm deletion before the selected record is permanently removed from SQLite. Other saved records remain unaffected.
-
-24. **Supabase Database and Authentication Foundation:** Introduced Supabase PostgreSQL for persistent user conversations and messages while retaining SQLite for Wikipedia knowledge storage and saved Q&A. Created the `chats` and `messages` tables with ownership relationships, indexes, timestamp management, and Row Level Security policies. Added a Supabase Python client and an authentication service foundation for invite-only user access. Streamlit login integration and persistent chat management are planned next.
+1. **Initial RAG Prototype:** Built the initial Wikipedia-based RAG workflow with a command-line interface.
+2. **Wikipedia Data Processing:** Added Wikipedia article retrieval, cleaning, and preparation for retrieval and generation.
+3. **Text Cleaning and Chunking:** Introduced chunking to divide article content into passages suitable for embedding and model context.
+4. **Embedding Layer:** Integrated Sentence Transformers using `all-MiniLM-L6-v2`.
+5. **FAISS Vector Search:** Added normalized embedding storage and semantic retrieval using FAISS.
+6. **RAG Pipeline:** Combined retrieved article context, user questions, and language model generation.
+7. **SQLite Knowledge Store:** Added persistent storage for articles, chunks, and Wikipedia links.
+8. **Knowledge Manager:** Added a layer to coordinate article ingestion, caching, and retrieval preparation.
+9. **Wikipedia Link Expansion:** Added controlled knowledge expansion through related Wikipedia articles.
+10. **Multiple LLM Support:** Added selectable causal and sequence-to-sequence model configurations.
+11. **CUDA and GPU Support:** Added GPU-accelerated model execution when compatible hardware and dependencies are available.
+12. **Streamlit Interface:** Introduced the web interface for article selection and interactive RAG question answering.
+13. **Sentence-aware Chunking:** Improved chunk boundaries to preserve sentence-level context.
+14. **FAISS Similarity Threshold:** Added configurable semantic similarity filtering.
+15. **Hybrid Retrieval and RRF Ranking:** Added BM25 alongside FAISS and combined ranked results using Reciprocal Rank Fusion.
+16. **Shared Backend Architecture:** Introduced `WikiBotBackend` to manage shared model resources, storage, article knowledge, retrieval stores, and RAG orchestration.
+17. **Wikipedia Autocomplete and Auto-Loading:** Added article suggestions and automatic knowledge loading after selection.
+18. **Wikipedia Article Reader:** Added structured article sections, local caching, and section-based reading.
+19. **Chatbot and Q&A Navigation:** Added separate chat and Q&A sections and the ability to save generated question-and-answer pairs.
+20. **Chat Interface Improvements:** Added source panels, starter questions, model/device status, conversation clearing, and Markdown export.
+21. **Article Reader Improvements:** Added article statistics, section filtering, expand controls, and section-specific questions.
+22. **Persistent SQLite Q&A:** Added local Q&A storage with duplicate prevention, retrieval, and deletion.
+23. **Supabase Authentication Foundation:** Added the Supabase client and invite-based authentication service.
+24. **Authenticated Conversation Persistence:** Added Supabase-backed chats and messages, conversation restoration and deletion, source persistence, and user ownership checks.
+25. **Dual Q&A Storage:** Added separate SQLite and Supabase Q&A managers, selecting the storage backend according to authentication state.
+26. **Authentication-aware Application Flow:** Added optional login, authenticated conversation history, and session-state isolation between anonymous and authenticated use.
 
 ## Planned Improvements
 
-- Add Q&A management features such as removing records, searching, and exporting.
-- Add a view of saved Q&A across all articles.
-- Store the source chunks with saved Q&A so the sources can be shown on the Q&A page.
+- Make anonymous Q&A behavior consistent: either require login before saving, or allow anonymous users to access their locally saved Q&A from the Q&A page.
+- Finish and maintain the Streamlit UI test suite alongside backend tests.
+- Keep the README's project structure, setup instructions, and database schema aligned with future code changes.
+- Consider adding checked-in Supabase schema/migration scripts so a new installation can configure the required tables and RLS policies reproducibly.
 
 ## License
 
